@@ -1,21 +1,56 @@
-(()=>{
+(() => {
 'use strict';
-const $=id=>document.getElementById(id),state={pages:[],busy:false,cancel:false};
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rtl=s=>(s.match(/[\u0590-\u05ff]/g)||[]).length>(s.match(/[A-Za-z]/g)||[]).length;
-const status=s=>$('status').textContent=s;
-function lines(items){const groups=[];for(const item of items){if(!item.str?.trim())continue;const x=item.transform[4],y=item.transform[5];let g=groups.find(g=>Math.abs(g.y-y)<5);if(!g){g={y,words:[]};groups.push(g)}g.words.push({x,text:item.str});}return groups.sort((a,b)=>b.y-a.y).map(g=>g.words.sort((a,b)=>a.x-b.x).map(w=>w.text).join(' ').trim()).filter(Boolean);}
-function paragraph(s){return `<p dir="${rtl(s)?'rtl':'ltr'}" style="text-align:${rtl(s)?'right':'left'}">${esc(s)}</p>`;}
-function render(){const html=state.pages.map(p=>`<article><h3>עמוד ${p.n}</h3>${p.lines.map(paragraph).join('')}</article>`).join('');$('preview').innerHTML=html;}
-function enable(v){$('word').disabled=$('one').disabled=$('txt').disabled=!v;}
-async function run(){if(state.busy)return;const file=$('pdf').files[0];if(!file){status('בחר קובץ PDF');return;}if(!window.pdfjsLib||!window.Tesseract){status('ספריות OCR/PDF לא נטענו. בדוק חיבור רשת.');return;}
-state.busy=true;state.cancel=false;state.pages=[];enable(false);$('run').disabled=true;$('cancel').disabled=false;$('progress').value=0;render();let doc,worker;
-try{pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;const raw=Number($('limit').value),total=raw>0?Math.min(doc.numPages,Math.floor(raw)):doc.numPages,mode=$('mode').value;
-for(let n=1;n<=total;n++){if(state.cancel)break;status(`מעבד עמוד ${n} מתוך ${total}`);const page=await doc.getPage(n);const text=await page.getTextContent();let result=lines(text.items);if(mode==='ocr'||(mode==='auto'&&result.join('').length<20)){const view=page.getViewport({scale:1.7}),canvas=document.createElement('canvas');canvas.width=Math.ceil(view.width);canvas.height=Math.ceil(view.height);await page.render({canvasContext:canvas.getContext('2d'),viewport:view}).promise;if(!worker)worker=await Tesseract.createWorker($('lang').value.split('+'));const ocr=await worker.recognize(canvas);result=ocr.data.text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);canvas.width=canvas.height=0;}state.pages.push({n,lines:result});render();$('progress').value=Math.round(n*100/total);}
-status(state.cancel?'העיבוד נעצר. אפשר לייצא את העמודים שהושלמו.':`הושלם: ${state.pages.length} עמודים`);enable(state.pages.length>0);
-}catch(e){status('שגיאה: '+(e.message||String(e)));enable(state.pages.length>0);}finally{try{if(worker)await worker.terminate();if(doc)await doc.destroy();}catch(e){console.warn(e)}state.busy=false;$('run').disabled=false;$('cancel').disabled=true;}}
-function htmlBody(){return state.pages.map(p=>`<h2>עמוד ${p.n}</h2>${p.lines.map(paragraph).join('')}`).join('');}
-function download(name,content,type){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}
-async function toWord(){if(typeof Word==='undefined'){status('כדי להעביר ישירות ל־Word, פתח את התוסף מתוך Word.');return;}try{await Word.run(async ctx=>{ctx.document.body.insertHtml(htmlBody(),Word.InsertLocation.end);await ctx.sync();});status('הטקסט נוסף למסמך Word.');}catch(e){status('העברה ל־Word נכשלה: '+e.message);}}
-$('run').addEventListener('click',run);$('cancel').addEventListener('click',()=>{state.cancel=true;status('עצירה לאחר העמוד הנוכחי');});$('word').addEventListener('click',toWord);$('one').addEventListener('click',()=>download('PDF_Precision_OneNote.html','<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>PDF Precision</title></head><body>'+htmlBody()+'</body></html>','text/html;charset=utf-8'));$('txt').addEventListener('click',()=>download('PDF_Precision.txt',state.pages.map(p=>'עמוד '+p.n+'\n'+p.lines.join('\n')).join('\n\n'),'text/plain;charset=utf-8'));
-})();
+
+const $ = id => document.getElementById(id);
+
+const state = {
+  pages: [],
+  busy: false,
+  cancel: false
+};
+
+const esc = s => String(s).replace(
+  /[&<>"']/g,
+  c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c])
+);
+
+const rtl = s =>
+  (s.match(/[\u0590-\u05ff]/g) || []).length >
+  (s.match(/[A-Za-z]/g) || []).length;
+
+const status = s => {
+  $('status').textContent = s;
+};
+
+// יצירת פסקה עם כיווניות מתאימה
+const paragraph = s => {
+  const dir = rtl(s) ? 'rtl' : 'ltr';
+
+  return `
+    <p dir="${dir}"
+       style="text-align:${dir === 'rtl' ? 'right' : 'left'}">
+      ${esc(s)}
+    </p>
+  `;
+};
+
+// חילוץ שורות יעיל יותר
+function lines(items) {
+
+  const words = items
+    .filter(i => i.str && i.str.trim() && i.transform)
+    .map(i => ({
+      x: i.transform[4],
+      y: i.transform[5],
+      text: i.str
+    }))
+    .sort((a, b) => b.y - a.y || a.x - b.x);
+
+  const groups = [];
+  let current = null;
