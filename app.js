@@ -1,27 +1,16 @@
 (() => {
   "use strict";
 
-  // ==========================================
-  // PDF PRECISION v0.8
-  // Adaptive OCR | Hebrew + English
-  // ==========================================
-
   const $ = id => document.getElementById(id);
 
   const CONFIG = {
     fastScale: 1.25,
     accurateScale: 2.0,
     maxPixels: 4000000,
-
-    confidenceThreshold: 78,
+    confidenceThreshold: 75,
     minNativeText: 20,
     minOCRText: 15,
-
-    hebrewPSM: "3",
-    englishPSM: "3",
-
-    adaptiveRetry: true,
-    showTimings: true
+    adaptiveRetry: true
   };
 
   const state = {
@@ -30,25 +19,20 @@
     cancel: false,
     worker: null,
     workerLanguage: null,
-    timings: [],
-    started: 0
+    timings: []
   };
-
-  // ==========================================
-  // UTILITIES
-  // ==========================================
 
   const now = () => performance.now();
 
   const elapsed = start =>
     Math.round(performance.now() - start);
 
-  const status = message => {
+  function status(message) {
     $("status").textContent = message;
-  };
+  }
 
-  const escapeHTML = value =>
-    String(value).replace(
+  function escapeHTML(value) {
+    return String(value).replace(
       /[&<>"']/g,
       char => ({
         "&": "&amp;",
@@ -58,6 +42,7 @@
         "'": "&#39;"
       }[char])
     );
+  }
 
   function detectDirection(text) {
     const hebrew =
@@ -71,22 +56,11 @@
 
   function paragraphHTML(text) {
     const direction = detectDirection(text);
-    const alignment =
-      direction === "rtl" ? "right" : "left";
 
-    return `
-      <p dir="${direction}"
-         style="direction:${direction};
-                text-align:${alignment};
-                unicode-bidi:plaintext;">
-        ${escapeHTML(text)}
-      </p>
-    `;
+    return `<p dir="${direction}" style="text-align:${
+      direction === "rtl" ? "right" : "left"
+    }">${escapeHTML(text)}</p>`;
   }
-
-  // ==========================================
-  // NATIVE PDF TEXT EXTRACTION
-  // ==========================================
 
   function extractLines(items) {
     const words = items
@@ -134,9 +108,18 @@
       .filter(Boolean);
   }
 
-  // ==========================================
-  // OCR WORKER MANAGEMENT
-  // ==========================================
+  async function resetOCRWorker() {
+    if (state.worker) {
+      try {
+        await state.worker.terminate();
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+
+    state.worker = null;
+    state.workerLanguage = null;
+  }
 
   async function getOCRWorker(language) {
     if (
@@ -149,37 +132,4 @@
       };
     }
 
-    if (state.worker) {
-      await state.worker.terminate();
-      state.worker = null;
-    }
-
-    const start = now();
-
-    status("טוען מנוע OCR ושפות...");
-
-    const worker = await Tesseract.createWorker(
-      language.split("+")
-    );
-
-    const psm =
-      language === "eng"
-        ? CONFIG.englishPSM
-        : CONFIG.hebrewPSM;
-
-    await worker.setParameters({
-      tessedit_pageseg_mode: psm,
-      preserve_interword_spaces: "1"
-    });
-
-    state.worker = worker;
-    state.workerLanguage = language;
-
-    return {
-      worker,
-      loadTime: elapsed(start)
-    };
-  }
-
-  // ==========================================
-  // ADAPTIVE IMAGE
+  
